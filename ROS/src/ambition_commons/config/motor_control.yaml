@@ -1,4 +1,4 @@
-/motor_control:
+motor_control_node:
   ros__parameters:
     device_ids:
     - 509
@@ -10,4 +10,9 @@
     v_max: 10.0
     wheel_base: 10.0
     wheel_radius: 0.105
+    max_torque: 9.0
+    vel_pid_kp: 0.35
+    vel_pid_ki: 0.5
+    vel_pid_kd: 0.0
+    vel_pid_windup: 1.5
 
