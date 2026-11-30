@@ -7,15 +7,20 @@
 - Motor initialization
 - Conversion from linear & angluar velocity to wheel velocities
 - Publishing motor velocities
+- Torque limit and velocity PID gains sent to every drive at start-up
+- Watchdog: zero velocity when no `/cmd_vel` arrives for 500 ms
+- On SIGINT/SIGTERM: zero velocity, then `/md/disable`, then shutdown
 
 
 ## Node info
 - Subscribes to `/cmd_vel` (`geometry_msgs/msg/Twist`)
 - Publishes to `/md/motion_command` (`candle_ros2/msg/MotionCmd`)
+- Publishes to `/md/velocity_command` (`candle_ros2/msg/VelocityPidCmd`), once at start-up
 - Services:
     - `/md/add_mds`
     - `/md/enable`
     - `/md/set_mode`
+    - `/md/disable`
 
 
 ## Parameters
@@ -33,3 +38,9 @@
 
 - `device_ids` (int64 array, default: `[509, 510, 511, 512]`)  
   Motor device IDs (must contain exactly 4 values).
+
+- `max_torque` (double, default: `9.0`)  
+  Torque limit per wheel (Nm), written to each drive's `maxTorque` at start-up. 9 Nm is the AK80-9 rated torque. The node won't start with a value outside (0, 18].
+
+- `vel_pid_kp`, `vel_pid_ki`, `vel_pid_kd`, `vel_pid_windup` (double, defaults: `0.35`, `0.5`, `0.0`, `1.5`)  
+  Velocity PID gains. candle_ros2 writes them in the same message as `max_torque`. The defaults are MAB's values for the AK80-9.

@@ -1,0 +1,9 @@
+# Build context is the repository root; send only what the drive image needs.
+*
+!ROS/src
+!software/drive
+**/.git
+**/build
+**/install
+**/log
+**/__pycache__

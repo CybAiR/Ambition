@@ -6,6 +6,26 @@
 #include "candle_ros2/srv/set_mode.hpp"
 
 #include "candle_ros2/msg/motion_cmd.hpp"
+#include "candle_ros2/msg/velocity_pid_cmd.hpp"
+
+#include <atomic>
+#include <csignal>
+#include <thread>
+
+namespace
+{
+    std::atomic<bool> g_stop_requested{false};
+
+    void onStopSignal(int)
+    {
+        g_stop_requested = true;
+    }
+
+    bool stopRequested()
+    {
+        return g_stop_requested || !rclcpp::ok();
+    }
+}  // namespace
 
 class MotorControlNode : public rclcpp::Node
 {
@@ -21,13 +41,23 @@ class MotorControlNode : public rclcpp::Node
         this->declare_parameter<double>("wheel_base", 10);
         this->declare_parameter<double>("wheel_radius", 0.105);
         this->declare_parameter<std::vector<int64_t>>("device_ids", {509, 510, 511, 512});
+        this->declare_parameter<double>("max_torque", 9.0);
+        this->declare_parameter<double>("vel_pid_kp", 0.35);
+        this->declare_parameter<double>("vel_pid_ki", 0.5);
+        this->declare_parameter<double>("vel_pid_kd", 0.0);
+        this->declare_parameter<double>("vel_pid_windup", 1.5);
 
-        kv_           = this->get_parameter("kv").as_double();
-        kw_           = this->get_parameter("kw").as_double();
-        v_max_        = this->get_parameter("v_max").as_double();
-        wheel_base_   = this->get_parameter("wheel_base").as_double();
-        wheel_radius_ = this->get_parameter("wheel_radius").as_double();
-        auto tmp_vec  = this->get_parameter("device_ids").as_integer_array();
+        kv_             = this->get_parameter("kv").as_double();
+        kw_             = this->get_parameter("kw").as_double();
+        v_max_          = this->get_parameter("v_max").as_double();
+        wheel_base_     = this->get_parameter("wheel_base").as_double();
+        wheel_radius_   = this->get_parameter("wheel_radius").as_double();
+        max_torque_     = this->get_parameter("max_torque").as_double();
+        vel_pid_kp_     = this->get_parameter("vel_pid_kp").as_double();
+        vel_pid_ki_     = this->get_parameter("vel_pid_ki").as_double();
+        vel_pid_kd_     = this->get_parameter("vel_pid_kd").as_double();
+        vel_pid_windup_ = this->get_parameter("vel_pid_windup").as_double();
+        auto tmp_vec    = this->get_parameter("device_ids").as_integer_array();
 
         if (tmp_vec.size() != 4)
         {
@@ -44,6 +74,8 @@ class MotorControlNode : public rclcpp::Node
 
         pMotion_publisher_ =
             this->create_publisher<candle_ros2::msg::MotionCmd>("/md/motion_command", 10);
+        pVelocityPid_publisher_ =
+            this->create_publisher<candle_ros2::msg::VelocityPidCmd>("/md/velocity_command", 10);
 
         pCmdVel_subscriber_ = this->create_subscription<geometry_msgs::msg::Twist>(
             "/cmd_vel", 10, std::bind(&MotorControlNode::cmdVelCallback, this, _1));
@@ -59,11 +91,20 @@ class MotorControlNode : public rclcpp::Node
 
     [[nodiscard]] bool init()
     {
+        if (max_torque_ <= 0.0 || max_torque_ > kPeakTorque)
+        {
+            RCLCPP_ERROR(this->get_logger(),
+                         "max_torque %.2f Nm is outside (0, %.1f] Nm",
+                         max_torque_,
+                         kPeakTorque);
+            return false;
+        }
+
         // addDevice
         {
             while (!pAdd_devices_client_->wait_for_service(std::chrono::seconds(1)))
             {
-                if (!rclcpp::ok())
+                if (stopRequested())
                 {
                     RCLCPP_ERROR(this->get_logger(), "Interrupted while waiting for service");
                     return false;
@@ -76,7 +117,7 @@ class MotorControlNode : public rclcpp::Node
             request->device_ids = device_ids_;
 
             auto future = pAdd_devices_client_->async_send_request(request);
-            auto result = rclcpp::spin_until_future_complete(shared_from_this(), future);
+            auto result = waitForResponse(future);
 
             if (result != rclcpp::FutureReturnCode::SUCCESS)
             {
@@ -108,7 +149,7 @@ class MotorControlNode : public rclcpp::Node
         {
             while (!pEnable_client_->wait_for_service(std::chrono::seconds(1)))
             {
-                if (!rclcpp::ok())
+                if (stopRequested())
                 {
                     RCLCPP_ERROR(this->get_logger(), "Interrupted while waiting for service");
                     return false;
@@ -121,7 +162,7 @@ class MotorControlNode : public rclcpp::Node
             request->device_ids = device_ids_;
 
             auto future = pEnable_client_->async_send_request(request);
-            auto result = rclcpp::spin_until_future_complete(shared_from_this(), future);
+            auto result = waitForResponse(future);
 
             if (result != rclcpp::FutureReturnCode::SUCCESS)
             {
@@ -153,7 +194,7 @@ class MotorControlNode : public rclcpp::Node
         {
             while (!pSetMode_client_->wait_for_service(std::chrono::seconds(1)))
             {
-                if (!rclcpp::ok())
+                if (stopRequested())
                 {
                     RCLCPP_ERROR(this->get_logger(), "Interrupted while waiting for service");
                     return false;
@@ -167,7 +208,7 @@ class MotorControlNode : public rclcpp::Node
             request->mode       = {"VELOCITY_PID", "VELOCITY_PID", "VELOCITY_PID", "VELOCITY_PID"};
 
             auto future = pSetMode_client_->async_send_request(request);
-            auto result = rclcpp::spin_until_future_complete(shared_from_this(), future);
+            auto result = waitForResponse(future);
 
             if (result != rclcpp::FutureReturnCode::SUCCESS)
             {
@@ -192,6 +233,9 @@ class MotorControlNode : public rclcpp::Node
                 return false;
             }
 
+            if (!sendTorqueLimit())
+                return false;
+
             RCLCPP_INFO(this->get_logger(), "Motor initialization completed successfully");
             last_cmd_vel_time_ = pClock_->now();
             return true;
@@ -200,6 +244,8 @@ class MotorControlNode : public rclcpp::Node
 
     void disableDrives()
     {
+        publishZeroVelocity();
+
         // disable drives
         if (!pDisable_client_->wait_for_service(std::chrono::seconds(1)))
         {
@@ -211,7 +257,8 @@ class MotorControlNode : public rclcpp::Node
         request->device_ids = device_ids_;
 
         auto future = pDisable_client_->async_send_request(request);
-        auto result = rclcpp::spin_until_future_complete(shared_from_this(), future);
+        auto result =
+            rclcpp::spin_until_future_complete(shared_from_this(), future, std::chrono::seconds(1));
 
         if (result != rclcpp::FutureReturnCode::SUCCESS)
         {
@@ -247,7 +294,9 @@ class MotorControlNode : public rclcpp::Node
     rclcpp::Client<candle_ros2::srv::Generic>::SharedPtr    pDisable_client_     = nullptr;
     rclcpp::Client<candle_ros2::srv::SetMode>::SharedPtr    pSetMode_client_     = nullptr;
 
-    rclcpp::Publisher<candle_ros2::msg::MotionCmd>::SharedPtr  pMotion_publisher_  = nullptr;
+    rclcpp::Publisher<candle_ros2::msg::MotionCmd>::SharedPtr      pMotion_publisher_ = nullptr;
+    rclcpp::Publisher<candle_ros2::msg::VelocityPidCmd>::SharedPtr pVelocityPid_publisher_ =
+        nullptr;
     rclcpp::Subscription<geometry_msgs::msg::Twist>::SharedPtr pCmdVel_subscriber_ = nullptr;
 
     rclcpp::TimerBase::SharedPtr pWatchdog_timer_ = nullptr;
@@ -261,9 +310,76 @@ class MotorControlNode : public rclcpp::Node
     double wheel_base_   = 1;
     double wheel_radius_ = 0.105;
 
+    static constexpr double kPeakTorque = 18.0;
+
+    double max_torque_     = 9.0;
+    double vel_pid_kp_     = 0.35;
+    double vel_pid_ki_     = 0.5;
+    double vel_pid_kd_     = 0.0;
+    double vel_pid_windup_ = 1.5;
+
   private:
+    template <typename FutureT>
+    rclcpp::FutureReturnCode waitForResponse(FutureT& future)
+    {
+        while (!stopRequested())
+        {
+            auto result = rclcpp::spin_until_future_complete(
+                shared_from_this(), future, std::chrono::milliseconds(100));
+            if (result != rclcpp::FutureReturnCode::TIMEOUT)
+                return result;
+        }
+        return rclcpp::FutureReturnCode::INTERRUPTED;
+    }
+
+    bool sendTorqueLimit()
+    {
+        for (int i = 0; i < 20 && pVelocityPid_publisher_->get_subscription_count() == 0; ++i)
+        {
+            if (stopRequested())
+                return false;
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
+
+        if (pVelocityPid_publisher_->get_subscription_count() == 0)
+        {
+            RCLCPP_ERROR(this->get_logger(),
+                         "Nobody subscribes /md/velocity_command, torque limit not sent");
+            return false;
+        }
+
+        candle_ros2::msg::Pid pid;
+        pid.kp         = static_cast<float>(vel_pid_kp_);
+        pid.ki         = static_cast<float>(vel_pid_ki_);
+        pid.kd         = static_cast<float>(vel_pid_kd_);
+        pid.i_windup   = static_cast<float>(vel_pid_windup_);
+        pid.max_output = static_cast<float>(max_torque_);
+
+        auto msg         = candle_ros2::msg::VelocityPidCmd();
+        msg.device_ids   = device_ids_;
+        msg.velocity_pid = std::vector<candle_ros2::msg::Pid>(device_ids_.size(), pid);
+        pVelocityPid_publisher_->publish(msg);
+
+        RCLCPP_INFO(this->get_logger(), "Torque limit set to %.2f Nm", max_torque_);
+        return true;
+    }
+
+    void publishZeroVelocity()
+    {
+        auto pub_msg            = candle_ros2::msg::MotionCmd();
+        pub_msg.device_ids      = std::vector<uint32_t>(device_ids_.begin(), device_ids_.end());
+        pub_msg.target_position = {0.0, 0.0, 0.0, 0.0};
+        pub_msg.target_torque   = {0.0, 0.0, 0.0, 0.0};
+        pub_msg.target_velocity = {0.0, 0.0, 0.0, 0.0};
+
+        pMotion_publisher_->publish(pub_msg);
+    }
+
     void cmdVelCallback(const geometry_msgs::msg::Twist::SharedPtr msg)
     {
+        if (stopRequested())
+            return;
+
         // update the timestamp
         last_cmd_vel_time_ = pClock_->now();
 
@@ -299,24 +415,27 @@ class MotorControlNode : public rclcpp::Node
                              watchdog_timeout_.seconds());
 
         // stop motors
-        auto pub_msg            = candle_ros2::msg::MotionCmd();
-        pub_msg.device_ids      = std::vector<uint32_t>(device_ids_.begin(), device_ids_.end());
-        pub_msg.target_position = {0.0, 0.0, 0.0, 0.0};
-        pub_msg.target_torque   = {0.0, 0.0, 0.0, 0.0};
-        pub_msg.target_velocity = {0.0, 0.0, 0.0, 0.0};
-
-        pMotion_publisher_->publish(pub_msg);
+        publishZeroVelocity();
     }
 };
 
 int main(int argc, char* argv[])
 {
-    rclcpp::init(argc, argv);
+    rclcpp::init(argc, argv, rclcpp::InitOptions(), rclcpp::SignalHandlerOptions::None);
+    std::signal(SIGINT, onStopSignal);
+    std::signal(SIGTERM, onStopSignal);
+
     auto node = std::make_shared<MotorControlNode>();
 
     // spin only when succesfully initialized
     if (node->init())
-        rclcpp::spin(node);
+    {
+        rclcpp::executors::SingleThreadedExecutor executor;
+        executor.add_node(node);
+        while (!stopRequested())
+            executor.spin_once(std::chrono::milliseconds(100));
+        executor.remove_node(node);
+    }
 
     node->disableDrives();
 

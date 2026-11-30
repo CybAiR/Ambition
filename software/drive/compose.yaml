@@ -1,0 +1,19 @@
+# Drive stack (T2, issue #104). Run from the repository root:
+#   docker compose -f software/drive/compose.yaml up --build
+services:
+  drive:
+    build:
+      context: ../..
+      dockerfile: software/drive/Dockerfile
+    image: ambition/drive:dev
+    # Host networking: DDS discovery with the other containers and the operator station.
+    network_mode: host
+    environment:
+      ROS_DOMAIN_ID: ${ROS_DOMAIN_ID:-0}
+    # CANdle is a USB device (libusb), not a SocketCAN interface. Mount the USB bus and
+    # allow USB character devices (major 189) so a re-plugged CANdle is still reachable,
+    # without --privileged.
+    volumes:
+      - /dev/bus/usb:/dev/bus/usb
+    device_cgroup_rules:
+      - "c 189:* rmw"
