@@ -34,6 +34,50 @@
       ]
     },
     {
+      "name": "gnu-gdb-for-stm32",
+      "version": "15.3.1+st.1",
+      "platform": "aarch64-darwin",
+      "selected_by": [
+        {
+          "name": "gnu-gdb-for-stm32",
+          "version": "15.3.1+st.1"
+        }
+      ]
+    },
+    {
+      "name": "gnu-gdb-for-stm32",
+      "version": "15.3.1+st.1",
+      "platform": "x86_64-darwin",
+      "selected_by": [
+        {
+          "name": "gnu-gdb-for-stm32",
+          "version": "15.3.1+st.1"
+        }
+      ]
+    },
+    {
+      "name": "gnu-gdb-for-stm32",
+      "version": "15.3.1+st.1",
+      "platform": "x86_64-linux",
+      "selected_by": [
+        {
+          "name": "gnu-gdb-for-stm32",
+          "version": "15.3.1+st.1"
+        }
+      ]
+    },
+    {
+      "name": "gnu-gdb-for-stm32",
+      "version": "15.3.1+st.1",
+      "platform": "x86_64-windows",
+      "selected_by": [
+        {
+          "name": "gnu-gdb-for-stm32",
+          "version": "15.3.1+st.1"
+        }
+      ]
+    },
+    {
       "name": "gnu-tools-for-stm32",
       "version": "15.3.1+st.1",
       "platform": "aarch64-darwin",
