@@ -20,7 +20,11 @@
 #include "main.h"
 #include "can.h"
 #include "gpio.h"
+#include "stm32l432xx.h"
+#include "stm32l4xx_hal.h"
 #include "stm32l4xx_hal_can.h"
+#include "stm32l4xx_hal_def.h"
+#include "stm32l4xx_hal_gpio.h"
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
@@ -91,21 +95,40 @@ int main(void)
   MX_CAN1_Init();
   /* USER CODE BEGIN 2 */
 
+  CAN_FilterTypeDef filter = {0};
+
+  filter.FilterBank = 0;
+  filter.FilterMode = CAN_FILTERMODE_IDMASK;
+  filter.FilterScale = CAN_FILTERSCALE_32BIT;
+  filter.FilterIdHigh = 0x100 << 5;
+  filter.FilterIdLow = 0;
+  filter.FilterMaskIdHigh = 0x7FF << 5;
+  filter.FilterMaskIdLow = 0x0006;
+  filter.FilterFIFOAssignment = CAN_FILTER_FIFO0;
+  filter.FilterActivation = ENABLE;
+
+  if (HAL_CAN_ConfigFilter(&hcan1, &filter) != HAL_OK)
+  {
+    Error_Handler();
+  }
+
   if (HAL_CAN_Start(&hcan1) != HAL_OK)
   {
     Error_Handler();
   }
 
   CAN_TxHeaderTypeDef txHeader = {0};
+  CAN_RxHeaderTypeDef rxHeader = {0};
 
-  txHeader.StdId = 0x123;
   txHeader.IDE = CAN_ID_STD;
   txHeader.RTR = CAN_RTR_DATA;
-  txHeader.DLC = 4;
   txHeader.TransmitGlobalTime = DISABLE;
 
-  uint8_t txData[8] = {0xDE, 0xAD, 0xBE, 0xEF};
+  uint8_t txData[8] = {0};
+  uint8_t rxData[8] = {0};
+
   uint32_t txMailbox;
+  uint32_t lastHeartbeat = HAL_GetTick();
 
   /* USER CODE END 2 */
 
@@ -120,15 +143,57 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
-    HAL_GPIO_TogglePin(GPIOB, GPIO_PIN_3);
 
-    if (HAL_CAN_GetTxMailboxesFreeLevel(&hcan1) > 0)
+    while (HAL_CAN_GetRxFifoFillLevel(&hcan1, CAN_RX_FIFO0) > 0)
     {
-      HAL_CAN_AddTxMessage(&hcan1, &txHeader, txData, &txMailbox);
+      if (HAL_CAN_GetRxMessage(&hcan1, CAN_RX_FIFO0, &rxHeader, rxData) != HAL_OK)
+      {
+        Error_Handler();
+      }
+
+      // PING -> PONG
+      if (rxHeader.StdId == 0x100 && rxHeader.IDE == CAN_ID_STD && rxHeader.RTR == CAN_RTR_DATA && rxHeader.DLC == 1)
+      {
+        txHeader.StdId = 0x101;
+        txHeader.DLC = 1;
+
+        txData[0] = rxData[0];
+
+        if (HAL_CAN_GetTxMailboxesFreeLevel(&hcan1) > 0)
+        {
+          if (HAL_CAN_AddTxMessage(&hcan1, &txHeader, txData, &txMailbox) != HAL_OK)
+          {
+            Error_Handler();
+          }
+        }
+      }
     }
 
-    HAL_Delay(1000);
+    // Heartbeat every 1000 ms
+    if (HAL_GetTick() - lastHeartbeat >= 1000U)
+    {
+      lastHeartbeat = HAL_GetTick();
+
+      HAL_GPIO_TogglePin(GPIOB, GPIO_PIN_3);
+
+      txHeader.StdId = 0x123;
+      txHeader.DLC = 4;
+
+      txData[0] = 0xDE;
+      txData[1] = 0xAD;
+      txData[2] = 0xBE;
+      txData[3] = 0xEF;
+
+      if (HAL_CAN_GetTxMailboxesFreeLevel(&hcan1) > 0)
+      {
+        if (HAL_CAN_AddTxMessage(&hcan1, &txHeader, txData, &txMailbox) != HAL_OK)
+        {
+          Error_Handler();
+        }
+      }
+    }
   }
+  
   /* USER CODE END 3 */
 }
 
