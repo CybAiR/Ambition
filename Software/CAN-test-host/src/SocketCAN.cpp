@@ -3,6 +3,7 @@
 #include <cerrno>
 #include <system_error>
 
+#include <poll.h>
 #include <unistd.h>
 #include <net/if.h>
 #include <sys/socket.h>
@@ -72,4 +73,56 @@ can_frame SocketCAN::receive()
     }
 
     return frame;
+}
+
+void SocketCAN::send(const can_frame& frame)
+{
+    ssize_t bytes = write(socketFd_, &frame, sizeof(frame));
+
+    if (bytes < 0)
+    {
+        throw std::system_error(errno, std::generic_category(), "write");
+    }
+
+    if (bytes != sizeof(frame))
+    {
+        throw std::system_error(EIO, std::generic_category(), "CAN send");
+    }
+}
+
+std::optional<can_frame> SocketCAN::receiveFor(int timeoutMs)
+{
+    if (socketFd_ < 0)
+    {
+        throw std::system_error(EBADF, std::generic_category(), "CAN socket");
+    }
+
+    pollfd descriptor{};
+
+    descriptor.fd = socketFd_;
+    descriptor.events = POLLIN;
+
+    int result = poll(&descriptor, 1, timeoutMs);
+
+    if (result < 0)
+    {
+        throw std::system_error(errno, std::generic_category(), "poll");
+    }
+
+    if (result == 0)
+    {
+        return std::nullopt;
+    }
+
+    if (descriptor.revents & (POLLERR | POLLHUP | POLLNVAL))
+    {
+        throw std::system_error(EIO, std::generic_category(), "CAN socket");
+    }
+
+    if (descriptor.revents & POLLIN)
+    {
+        return receive();
+    }
+
+    return std::nullopt;
 }
