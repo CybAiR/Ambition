@@ -7,6 +7,11 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 add_executable(CAN-test-host
     src/main.cpp
+    src/SocketCAN.cpp
+)
+
+target_include_directories(CAN-test-host PRIVATE
+    include
 )
 
 target_compile_options(CAN-test-host PRIVATE
