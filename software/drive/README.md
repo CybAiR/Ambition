@@ -15,6 +15,7 @@ The current and torque limits are covered separately in [`docs/drive/LIMITS_AUDI
 | `compose.yaml` | runs the container with host networking and access to the CANdle USB adapter |
 | `entrypoint.sh` | sources ROS 2 and the workspace, then runs the given command |
 | `test/test_drive_smoke.py` | smoke test without hardware, against a fake `candle_ros2` |
+| `test/test_set_md_limits.sh` | tests `set_md_limits.sh` against a fake `candletool` |
 | `tools/read_md_limits.sh` | reads the limit registers of drives 509-512 with `candletool` |
 | `tools/set_md_limits.sh` | writes the nominal limits (10.3 A, 9 Nm) into the flash of drives 509-512 |
 
@@ -38,6 +39,10 @@ docker build -f software/drive/Dockerfile -t ambition/drive:dev .
 
 ```bash
 docker run --rm ambition/drive:dev python3 /ws/test/test_drive_smoke.py
+```
+
+```bash
+docker run --rm ambition/drive:dev bash /ws/test/test_set_md_limits.sh
 ```
 
 ```bash
@@ -74,8 +79,11 @@ A clean build takes about 3.5-4 minutes on an Apple silicon laptop. The image is
   - The container runs as root, so the host doesn't need a udev rule.
 - **Start-up.** `motor_control_node` waits for the `/md/*` services, adds drives 509-512, enables them and switches them to `VELOCITY_PID`.
   - It then sends `max_torque` (9 Nm, the rated torque) and the velocity PID gains from the YAML to every drive on `/md/velocity_command`.
-  - It refuses to start if `max_torque` isn't between 0 and 18 Nm.
+  - Only after that does it act on `/cmd_vel`. Anything that arrives earlier is ignored.
   - From then on every `/cmd_vel` turns into a `/md/motion_command`. If `/cmd_vel` goes quiet for 500 ms, the node sends zero velocity.
+- **Start-up failures.** The node exits with a non-zero code in two cases:
+  - If `max_torque` isn't between 0 and 18 Nm, or a PID gain is negative or not a number. It checks this before touching any drive.
+  - If start-up fails after the drives were enabled (a failed `set_mode`, for example). It disables them again first.
 - **Stopping.** `docker stop` sends SIGTERM to `ros2 launch`, which passes SIGINT on to both nodes. Since this PR `motor_control_node` handles the signal itself:
   1. it stops taking `/cmd_vel`,
   2. it sends zero velocity,
@@ -97,22 +105,31 @@ The real `motor_control_node` runs against it with the installed `motor_control.
 | installed config exists | `ambition_commons` installs `config/` |
 | config has one top-level node key | the YAML is keyed by a node name |
 | init sequence, mode, device ids | `add_mds → enable → set_mode(VELOCITY_PID)` for the IDs from the YAML |
+| no motion before start-up is done | `/cmd_vel` is already flowing while the fake holds `set_mode` for 0.5 s, and no non-zero command goes out before the torque limit |
 | torque limit and PID gains sent once, after `set_mode` | one `/md/velocity_command` with `max_torque` and the gains from the YAML for every drive |
 | `cmd_vel → wheels` (3 cases) | the `[v_left, −v_right, v_left, −v_right]` mapping, worked out from the YAML values, including the saturation caused by `wheel_base: 10.0` |
 | watchdog zeroes velocity | a zero command 0.5-0.6 s after the last `/cmd_vel` |
-| SIGINT while driving | zero velocity right away (well before the watchdog would fire), no motion after that, `/md/disable` called, the process exits |
-| max_torque above peak is rejected | a second run with `max_torque: 19` exits before adding or enabling any drive |
+| SIGINT while driving | zero velocity right away (well before the watchdog would fire), no motion after that, `/md/disable` called, exit code 0 |
+| start-up failures (5 runs) | `max_torque` 19 or NaN, `vel_pid_kp` -1, `vel_pid_windup` NaN: non-zero exit and no drive touched; a failing `set_mode`: non-zero exit and the drives disabled again |
+
+`test/test_set_md_limits.sh` runs `set_md_limits.sh` against a fake `candletool` that logs every call and can crash (exit code 139) or report an error. It covers 12 cases:
+- the full write, save and read-back on four drives and on one,
+- a declined confirmation and missing input,
+- values out of range or not numbers,
+- a crash and an error on the first call,
+- `--yes`.
 
 Results from the runs done for this PR, all on the arm64 image (Docker on Apple silicon):
 
 | Variant | Result |
 | :--- | :--- |
-| this branch, Jazzy, two runs | 16/16 pass both times. 9 Nm and the gains sent once after `set_mode`; watchdog zero 0.54-0.56 s after the last `/cmd_vel`; zero 1-2 ms after SIGINT; `max_torque: 19` rejected |
-| this branch, Humble (`--build-arg BASE_IMAGE=ros:humble-ros-base`), two runs | 16/16 pass both times. Watchdog 0.51-0.58 s, zero 8-15 ms after SIGINT |
+| this branch, Jazzy, two runs | smoke test 21/21 both times, script test 12/12. No motion before start-up; watchdog zero 0.57-0.62 s after the last `/cmd_vel`; zero 2-9 ms after SIGINT; every start-up failure exits with 1 |
+| this branch, Humble (`--build-arg BASE_IMAGE=ros:humble-ros-base`), two runs | smoke test 21/21 both times, script test 12/12. Watchdog 0.52-0.60 s, zero 5-84 ms after SIGINT |
+| node and script before the review fixes | smoke test 15/21: 10 non-zero commands before the torque limit, NaN and a negative gain accepted, exit code 0 after a rejected config. Script test 4/12: no confirmation, no bounds, exit code 139 ignored |
 | installed YAML with the old `/motor_control` key | the wheel check fails with `[1.0, …]` instead of `[2.0, …]`, so the file was ignored |
 | config not installed (old `CMakeLists.txt`) | fails at "installed config exists" |
 | `motor_control_node.cpp` from `devel`, with the earlier 13-check version of the test | 11/13: no zero velocity and no `/md/disable` after SIGINT |
-| node before the torque limit was added | 13/16: the three torque checks fail |
+| node before the torque limit was added, with the earlier 16-check version | 13/16: the three torque checks fail |
 | `devel` before this PR | the image doesn't build: `ambition_control` can't find `candle_ros2` |
 
 ## Reading and setting the drive limits (needs the rover)
@@ -128,8 +145,10 @@ docker compose -f software/drive/compose.yaml run --rm -v "$PWD/md_configs:/out"
 ```
 
 Then write the nominal limits (`motorIMax` 10.3 A, `maxTorque` 9 Nm) into flash.
-- The script reads them back at the end.
-- `candletool` exits with 0 even when it fails, so the script checks its output instead and stops on the first error.
+- The script shows what it is about to write and waits for `yes`; `--yes` skips the question.
+- It refuses currents outside (0, 22.3] A, torques outside (0, 18] Nm (the datasheet peaks) and drive IDs that aren't numbers.
+- It stops at the first `candletool` failure. That covers both a non-zero exit code (without a CANdle, `candletool` crashes with 139) and an error message, since `candletool` sometimes reports a failure with exit code 0.
+- It reads the values back at the end.
 - `MD_IDS`, `MAX_CURRENT` and `MAX_TORQUE` override the defaults.
 
 ```bash

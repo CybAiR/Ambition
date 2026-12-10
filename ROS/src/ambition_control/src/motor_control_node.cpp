@@ -9,7 +9,9 @@
 #include "candle_ros2/msg/velocity_pid_cmd.hpp"
 
 #include <atomic>
+#include <cmath>
 #include <csignal>
+#include <cstdlib>
 #include <thread>
 
 namespace
@@ -91,13 +93,28 @@ class MotorControlNode : public rclcpp::Node
 
     [[nodiscard]] bool init()
     {
-        if (max_torque_ <= 0.0 || max_torque_ > kPeakTorque)
+        if (!std::isfinite(max_torque_) || max_torque_ <= 0.0 || max_torque_ > kPeakTorque)
         {
             RCLCPP_ERROR(this->get_logger(),
                          "max_torque %.2f Nm is outside (0, %.1f] Nm",
                          max_torque_,
                          kPeakTorque);
             return false;
+        }
+
+        for (double gain : {vel_pid_kp_, vel_pid_ki_, vel_pid_kd_, vel_pid_windup_})
+        {
+            if (!std::isfinite(gain) || gain < 0.0)
+            {
+                RCLCPP_ERROR(
+                    this->get_logger(),
+                    "vel_pid_kp/ki/kd/windup must be finite and >= 0, got %.3f/%.3f/%.3f/%.3f",
+                    vel_pid_kp_,
+                    vel_pid_ki_,
+                    vel_pid_kd_,
+                    vel_pid_windup_);
+                return false;
+            }
         }
 
         // addDevice
@@ -161,8 +178,9 @@ class MotorControlNode : public rclcpp::Node
             auto request        = std::make_shared<candle_ros2::srv::Generic::Request>();
             request->device_ids = device_ids_;
 
-            auto future = pEnable_client_->async_send_request(request);
-            auto result = waitForResponse(future);
+            enable_sent_ = true;
+            auto future  = pEnable_client_->async_send_request(request);
+            auto result  = waitForResponse(future);
 
             if (result != rclcpp::FutureReturnCode::SUCCESS)
             {
@@ -238,12 +256,16 @@ class MotorControlNode : public rclcpp::Node
 
             RCLCPP_INFO(this->get_logger(), "Motor initialization completed successfully");
             last_cmd_vel_time_ = pClock_->now();
+            initialized_       = true;
             return true;
         }
     }
 
     void disableDrives()
     {
+        if (!enable_sent_)
+            return;
+
         publishZeroVelocity();
 
         // disable drives
@@ -318,6 +340,9 @@ class MotorControlNode : public rclcpp::Node
     double vel_pid_kd_     = 0.0;
     double vel_pid_windup_ = 1.5;
 
+    bool enable_sent_ = false;
+    bool initialized_ = false;
+
   private:
     template <typename FutureT>
     rclcpp::FutureReturnCode waitForResponse(FutureT& future)
@@ -377,7 +402,7 @@ class MotorControlNode : public rclcpp::Node
 
     void cmdVelCallback(const geometry_msgs::msg::Twist::SharedPtr msg)
     {
-        if (stopRequested())
+        if (!initialized_ || stopRequested())
             return;
 
         // update the timestamp
@@ -428,7 +453,8 @@ int main(int argc, char* argv[])
     auto node = std::make_shared<MotorControlNode>();
 
     // spin only when succesfully initialized
-    if (node->init())
+    const bool initialized = node->init();
+    if (initialized)
     {
         rclcpp::executors::SingleThreadedExecutor executor;
         executor.add_node(node);
@@ -440,5 +466,5 @@ int main(int argc, char* argv[])
     node->disableDrives();
 
     rclcpp::shutdown();
-    return 0;
+    return (initialized || g_stop_requested) ? EXIT_SUCCESS : EXIT_FAILURE;
 }

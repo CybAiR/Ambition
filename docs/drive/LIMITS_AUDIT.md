@@ -57,11 +57,14 @@ This PR sets the nominal values (9 Nm rated torque and 10.3 A rated current) fro
 **From ROS, at every start.** `motor_control_node` sends `max_torque` from `motor_control.yaml` (9.0 Nm) to every drive through `/md/velocity_command`, once, right after `set_mode`.
 - candle_ros2 writes the velocity PID gains from that same message. So the YAML now carries the gains too: MAB's defaults for the AK80-9 (kp 0.35, ki 0.5, kd 0, windup 1.5).
 - If the drives had other gains saved in flash, the node overrides them.
-- The node refuses to start if `max_torque` isn't between 0 and 18 Nm (the peak torque).
+- The node refuses to start, with a non-zero exit code, if `max_torque` isn't between 0 and 18 Nm (the peak torque) or a gain is negative or not a number.
+- `/cmd_vel` is ignored until the limit has gone out, so the drives never move on the old limit.
 - A value written this way isn't saved to flash, which is why it goes out at every start.
 
 **Into the drives' flash.** `software/drive/tools/set_md_limits.sh` writes `motorIMax` = 10.3 A and `maxTorque` = 9 Nm into each drive and saves them.
 - It's the only way to set the current limit, because candle_ros2 has no path for it.
+- It asks for confirmation before writing, and refuses values above the datasheet peaks (22.3 A, 18 Nm).
+- It stops at the first failing `candletool` call.
 - It needs the rover and hasn't been run yet.
 
 What this changes in practice:
@@ -160,7 +163,7 @@ None of this has been done yet. The image built from `software/drive/` already c
    `docker compose -f software/drive/compose.yaml run --rm drive /ws/tools/read_md_limits.sh | tee md_limits.txt`
 3. Download the full config of each drive:
    `docker compose -f software/drive/compose.yaml run --rm -v "$PWD/md_configs:/out" drive candletool md --id 509 config download /out/md509.cfg` (then 510-512).
-4. Write the nominal limits (3.1). The script reads them back at the end:
+4. Write the nominal limits (3.1). The script asks for `yes` before writing and reads the values back at the end:
    `docker compose -f software/drive/compose.yaml run --rm drive /ws/tools/set_md_limits.sh`
 5. Run a turning test while recording `ros2 bag record /cmd_vel /md/motion_command /md/joint_states`, and look at where `effort` (torque) levels off on a stalled wheel:
    - around 4-5 Nm points at the PID (5.2),
