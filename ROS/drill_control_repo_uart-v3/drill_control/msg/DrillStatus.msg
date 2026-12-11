@@ -1,0 +1,12 @@
+std_msgs/Header header
+bool connected
+bool estop_active
+bool watchdog_enabled
+string drill_state
+string axis1_state
+string axis2_state
+bool axis1_limit_top
+bool axis1_limit_bottom
+bool axis2_limit_top
+bool axis2_limit_bottom
+string last_response

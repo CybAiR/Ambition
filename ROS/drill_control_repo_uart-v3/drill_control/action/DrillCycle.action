@@ -1,0 +1,12 @@
+# Goal
+float32 feed_duration_sec
+float32 retract_duration_sec
+bool use_axis2
+---
+# Result
+bool success
+string message
+---
+# Feedback
+string current_phase
+float32 elapsed_sec

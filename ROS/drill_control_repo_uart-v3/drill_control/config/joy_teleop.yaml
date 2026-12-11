@@ -1,0 +1,26 @@
+joy_teleop_node:
+  ros__parameters:
+    # 8BitDo Ultimate 2.4G Wireless Controller (tryb X-Input: przełącznik z tyłu na 'X')
+    # Bezpieczne przyciski działające ZAWSZE (bez konieczności trzymania LB):
+    reset_button: 7            # Start (+) -> wysyła RESET (odblokowuje ERR LOCKED na STM32)
+    estop_button: 1            # B (prawy) -> awaryjny ESTOP z zatrzaskiem
+    stop_all_button: 2         # X (lewy) -> natychmiastowy STOP wszystkich napędów
+    bts_stop_button: 6         # Back (-) -> zatrzymanie samego silnika wiertła (BTS STOP)
+
+    # Czuwak (Deadman switch) — wymagany do ruchu osi i włączenia obrotów wiertła:
+    deadman_button: 4          # LB (lewy bumper)
+
+    # Przyciski i osie aktywne przy wciśniętym LB:
+    bts_start_button: 5        # RB (prawy bumper) -> BTS START
+    bts_forward_button: 0      # A (dolny) -> BTS FORWARD (automatycznie wysyła też BTS START)
+    bts_reverse_button: 3      # Y (górny) -> BTS REVERSE (automatycznie wysyła też BTS START)
+    auto_cycle_button: 10      # R3 (wciśnięcie prawego drążka) -> automatyczny cykl DrillCycle
+
+    axis1_vertical_axis: 1     # Lewy drążek góra/dół -> AXIS1 UP / AXIS1 DOWN
+    dpad_vertical_axis: 7      # Krzyżak D-Pad góra/dół -> również AXIS1 UP / AXIS1 DOWN
+    axis2_vertical_axis: 4     # Prawy drążek góra/dół -> AXIS2 UP / AXIS2 DOWN
+    axis_deadzone: 0.35
+
+    default_feed_sec: 3.0
+    default_retract_sec: 3.0
+    debug_joy_events: false    # Ustaw true, aby logować wciśnięte indeksy przycisków/osi

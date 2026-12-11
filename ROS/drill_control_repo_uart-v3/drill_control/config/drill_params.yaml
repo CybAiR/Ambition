@@ -1,0 +1,9 @@
+drill_driver_node:
+  ros__parameters:
+    serial_port: "/dev/ttyACM0"
+    baud_rate: 115200
+    command_timeout_ms: 250
+    ping_interval_ms: 250
+    telemetry_rate_hz: 5.0
+    enable_watchdog_on_start: true
+    auto_reconnect: true
