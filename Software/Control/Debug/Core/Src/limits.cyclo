@@ -1,0 +1,7 @@
+../Core/Src/limits.c:7:16:raw	1
+../Core/Src/limits.c:10:6:Limits_Init	2
+../Core/Src/limits.c:13:6:Limits_Tick	6
+../Core/Src/limits.c:19:9:Limits_Active	2
+../Core/Src/limits.c:20:9:Limits_Confirmed	3
+../Core/Src/limits.c:21:9:Limits_Conflict	5
+../Core/Src/limits.c:24:9:Limits_ResetBlocked	9

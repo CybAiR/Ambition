@@ -1,0 +1,5 @@
+../Core/Src/can_protocol.c:5:26:filter	64	static
+../Core/Src/can_protocol.c:12:19:CAN_Protocol_Init	8	static
+../Core/Src/can_protocol.c:28:6:HAL_CAN_RxFifo0MsgPendingCallback	56	static
+../Core/Src/can_protocol.c:34:6:HAL_CAN_RxFifo1MsgPendingCallback	56	static
+../Core/Src/can_protocol.c:49:6:HAL_CAN_ErrorCallback	16	static
