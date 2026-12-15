@@ -46,17 +46,6 @@ watchdog_timer = this->create_wall_timer(
 }
 
 void watchdog_callback(){
-if (joy_received) {
-        auto elapsed = (this->now() - last_joy_time).seconds();
-
-        RCLCPP_INFO_THROTTLE(
-            this->get_logger(),
-            *this->get_clock(),
-            1000,
-            "JOY age: %.3f seconds",
-            elapsed
-        );
-    }
 
 if ((!joy_received || (this->now() - last_joy_time) > time)  && !watchdog_triggered){
 
@@ -102,15 +91,6 @@ watchdog_triggered = false;
 else {
     enable_button_pressed = (msg->buttons[5] == 1);
 }
-RCLCPP_INFO_THROTTLE(
-    this->get_logger(),
-    *this->get_clock(),
-    1000,
-    "Button 5: %d | Enabled: %d | Lockout: %d",
-    msg->buttons[5],
-    enable_button_pressed,
-    require_button_release
-);
 last_joy_time = this->now();
 joy_received = true;
 
@@ -126,8 +106,8 @@ latest_cmd = cmd;
 cmd_vel_publisher->publish(cmd);
 }
 }
-void cmd_vel_callback(geometry_msgs::msg::Twist::SharedPtr msg){
 
+void cmd_vel_callback(geometry_msgs::msg::Twist::SharedPtr msg){
 if (enable_button_pressed) {
 last_cmd_time = this->now();
 latest_cmd = *msg;
@@ -139,8 +119,8 @@ latest_cmd = geometry_msgs::msg::Twist();
 }
 };
 
-int main(int argc,char** argv){
 
+int main(int argc,char** argv){
 rclcpp::init(argc, argv);
 auto node = std::make_shared<GamepadSafetyNode>();
 rclcpp::spin(node);
