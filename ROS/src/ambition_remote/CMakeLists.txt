@@ -8,6 +8,15 @@ endif()
 # find dependencies
 find_package(ament_cmake REQUIRED)
 find_package(rclcpp REQUIRED)
+find_package(geometry_msgs REQUIRED)
+find_package(sensor_msgs REQUIRED)
+
+add_executable(gamepad_safety_node src/gamepad_safety_node.cpp)
+ament_target_dependencies(gamepad_safety_node
+  rclcpp
+  sensor_msgs
+  geometry_msgs
+)
 
 if(BUILD_TESTING)
   find_package(ament_lint_auto REQUIRED)
@@ -20,5 +29,8 @@ if(BUILD_TESTING)
   set(ament_cmake_cpplint_FOUND TRUE)
   ament_lint_auto_find_test_dependencies()
 endif()
-
+install(TARGETS
+  gamepad_safety_node
+  DESTINATION lib/${PROJECT_NAME}
+)
 ament_package()
